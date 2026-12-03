@@ -54,3 +54,38 @@ def test_failed_session_propagates_without_retry(client):
             raise ValueError("failed")
         assert conn.__exit__.call_args.args[0] is ValueError
         connect.assert_called_once()
+
+
+def test_supabase_uses_database_url_and_ssl(tmp_path, monkeypatch):
+    for name in ("DATABASE_URL", "PGUSER", "PGPASSWORD", "PGSSLMODE"):
+        monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env.local"
+    dsn = "postgresql://postgres:db-password@db.example.supabase.co:5432/postgres"
+    env_file.write_text(
+        f"DATABASE_URL={dsn}\n"
+        "NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co\n"
+        "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_example\n"
+    )
+    client = PostgresClient(env_file)
+    with patch("app.storage.postgres.psycopg2.connect", return_value=MagicMock(closed=0)) as connect:
+        with client.session():
+            pass
+        connect.assert_called_once_with(dsn, connect_timeout=10, sslmode="require")
+
+
+def test_preserves_stronger_ssl(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PGSSLMODE", raising=False)
+    env_file = tmp_path / ".env.local"
+    env_file.write_text("DATABASE_URL=postgresql://db.example/postgres?sslmode=verify-full\n")
+    assert PostgresClient(env_file)._options["sslmode"] == "verify-full"
+
+
+@pytest.mark.parametrize("dsn", [None, "https://example.supabase.co/secret-value"])
+def test_rejects_missing_or_http_database_url(tmp_path, monkeypatch, dsn):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    env_file = tmp_path / ".env.local"
+    env_file.write_text(f"DATABASE_URL={dsn}\n" if dsn else "")
+    with pytest.raises(ValueError) as exc:
+        PostgresClient(env_file)
+    assert "secret-value" not in str(exc.value)

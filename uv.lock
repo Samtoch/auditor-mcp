@@ -62,6 +62,7 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
+    { name = "httpx" },
     { name = "mcp", extra = ["cli"] },
     { name = "msal" },
     { name = "psycopg2-binary" },
@@ -78,6 +79,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.162.2" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },
     { name = "msal", specifier = ">=1.39.0" },
     { name = "psycopg2-binary", specifier = ">=2.9.13" },
