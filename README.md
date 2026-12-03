@@ -41,6 +41,49 @@ Only `mcp/` imports the MCP SDK. The existing `auditor-mcp` command and
 uv sync
 ```
 
+## Connect an Atlassian integration (local demo)
+
+The API exposes `POST /api/v1/integrations`. Configure `DATABASE_URL`,
+`MOKO_ORGANIZATION_ID` (an existing organization row), and
+`INTEGRATION_ENCRYPTION_KEY` in `.env.local`. Generate the encryption key once:
+
+```bash
+uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+```
+
+Keep that key on the backend and retain it across restarts; replacing it makes
+previously encrypted credentials unreadable. Run all three SQL scripts in order:
+`create_table.sql`, `create_confluence_spaces.sql`, `create_company_policies.sql`.
+Do not rerun the bootstrap scripts if their tables already exist.
+
+Start the API with `uv run uvicorn app.api.main:app --reload`. In Postman, send
+JSON to `http://127.0.0.1:8000/api/v1/integrations`:
+
+```json
+{
+  "provider": "atlassian",
+  "organization_id": "YOUR_ORGANIZATION_UUID",
+  "name": "Company Confluence",
+  "config": {"cloud_id": "YOUR_ATLASSIAN_CLOUD_UUID"},
+  "credentials": {
+    "client_id": "YOUR_CLIENT_ID",
+    "client_secret": "YOUR_CLIENT_SECRET"
+  }
+}
+```
+
+Only `atlassian` is currently supported. The endpoint validates the credentials,
+stores encrypted credentials, then syncs spaces and unique owners using the new
+integration ID. It does not use `MOKO_INTEGRATION_ID` or the `ATLASSIAN_*` values
+for this initial sync. Existing GET routes still use their `.env.local` connection.
+The response contains no credentials and reports `sync_status` and `owners_synced`.
+If sync fails, the integration and any completed writes remain saved; `sync_status`
+is `failed` and `owners_synced` is null. A repeated POST creates another integration.
+
+This demo endpoint is scoped to `MOKO_ORGANIZATION_ID`, but has no user
+authentication. Production must authorize the organization from the signed-in
+user. Database rows are not created until you send the POST yourself.
+
 ## Run the tests
 
 ```powershell

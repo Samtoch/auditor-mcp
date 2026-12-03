@@ -9,10 +9,14 @@ from dotenv import dotenv_values
 from app.storage.postgres import PostgresClient
 
 class ExternalIdentityRepository:
-    def __init__(self, database: PostgresClient, env_file: str | Path = ".env.local") -> None:
+    def __init__(
+        self, database: PostgresClient, env_file: str | Path = ".env.local",
+        *, integration_id: str | None = None,
+    ) -> None:
         self.database = database
         config = {**dotenv_values(env_file), **os.environ}
-        integration_id = config.get("MOKO_INTEGRATION_ID")
+        if integration_id is None:
+            integration_id = config.get("MOKO_INTEGRATION_ID")
         if not integration_id or not integration_id.strip():
             raise ValueError("MOKO_INTEGRATION_ID must be configured in .env.local or the environment")
         try:

@@ -5,6 +5,7 @@ description = "MCP server that keeps an audit log of conversation turns."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=50.0.2",
     "fastapi[standard]>=0.162.2",
     "httpx>=0.28.1",
     "mcp[cli]>=2.3,<3",
