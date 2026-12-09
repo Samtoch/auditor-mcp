@@ -16,7 +16,7 @@ from psycopg2 import Error as DatabaseError
 from psycopg2.errors import ForeignKeyViolation
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-from app.services.integrations import IntegrationService
+from app.services.collection.integrations import IntegrationService
 from app.storage.postgres import PostgresClient
 
 

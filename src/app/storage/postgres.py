@@ -8,7 +8,7 @@ from threading import Lock
 
 import psycopg2
 from dotenv import dotenv_values
-from psycopg2.extensions import connection, cursor
+from psycopg2.extensions import connection, cursor, parse_dsn
 
 
 class PostgresClient:
@@ -24,11 +24,24 @@ class PostgresClient:
         self._dsn = config.get("DATABASE_URL")
         if not self._dsn:
             raise ValueError("DATABASE_URL must be configured in .env.local or the environment.")
+        try:
+            dsn_options = parse_dsn(self._dsn)
+        except psycopg2.ProgrammingError:
+            raise ValueError("DATABASE_URL must be a valid PostgreSQL connection string.") from None
         self._options = {
             key: config[name]
             for key, name in (("user", "PGUSER"), ("password", "PGPASSWORD"))
             if config.get(name)
         }
+        sslmode = dsn_options.get("sslmode") or config.get("PGSSLMODE")
+        hosted = any(
+            host.rstrip(".").lower().endswith((".supabase.co", ".supabase.com"))
+            for host in dsn_options.get("host", "").split(",")
+        )
+        if hosted and sslmode not in {"require", "verify-ca", "verify-full"}:
+            sslmode = "require"
+        if sslmode:
+            self._options["sslmode"] = sslmode
         self._connection: connection | None = None
         self._lock = Lock()
 

@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from httpx import AsyncClient
 
 from app.models import AtlassianEntry
-from app.storage.external_identities import ExternalIdentityRepository
+from app.services.collection.external_identities import ExternalIdentityRepository
 
 
 class AtlassianService:
@@ -80,7 +80,29 @@ class AtlassianService:
             "https://api.atlassian.com/ex/confluence/"
             f"{quote(self.cloud_id, safe='')}/wiki/api/v2/spaces"
         )
-        spaces: list[dict] = []
+        return await self._list_confluence_pages(url)
+
+    async def anonymous_view_permissions(self, external_space_id: int) -> list[str]:
+        url = (
+            f"https://api.atlassian.com/ex/confluence/{quote(self.cloud_id, safe='')}"
+            f"/wiki/api/v2/spaces/{external_space_id}/permissions"
+        )
+        assignments = await self._list_confluence_pages(url)
+        matches = set()
+        for assignment in assignments:
+            permission_id = assignment["id"]
+            principal = assignment["principal"]
+            operation = assignment["operation"]
+            values = (permission_id, principal["type"], principal["id"],
+                      operation["key"], operation["targetType"])
+            if not all(isinstance(value, str) and value for value in values):
+                raise ValueError("Invalid Confluence permission assignment")
+            if values[1:] == ("role", "ANONYMOUS", "read", "space"):
+                matches.add(permission_id)
+        return sorted(matches)
+
+    async def _list_confluence_pages(self, url: str) -> list[dict]:
+        items: list[dict] = []
         params = {"limit": "100"}
         seen_cursors: set[str] = set()
 
@@ -97,12 +119,12 @@ class AtlassianService:
             page = response.json()
             results = page["results"]
             if not isinstance(results, list) or any(not isinstance(item, dict) for item in results):
-                raise ValueError("Invalid Confluence spaces response: expected a list of objects")
-            spaces.extend(results)
+                raise ValueError("Invalid Confluence response: expected a list of objects")
+            items.extend(results)
 
             next_url = response.links.get("next", {}).get("url") or page.get("_links", {}).get("next")
             if not next_url:
-                return spaces
+                return items
 
             # Extract only the cursor: never forward credentials to a pagination URL.
             cursor = parse_qs(urlsplit(next_url).query).get("cursor", [None])[0]

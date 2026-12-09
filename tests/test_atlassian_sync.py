@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
-from app.services.atlassian import AtlassianService
-from app.storage.external_identities import ExternalIdentityRepository
+from app.services.collection.atlassian import AtlassianService
+from app.services.collection.external_identities import ExternalIdentityRepository
 
 
 def service_and_repository(spaces):

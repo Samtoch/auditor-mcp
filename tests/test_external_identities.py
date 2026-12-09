@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.storage.external_identities import ExternalIdentityRepository
+from app.services.collection.external_identities import ExternalIdentityRepository
 
 INTEGRATION_ID = "11111111-1111-4111-8111-111111111111"
 
@@ -42,8 +42,9 @@ def test_space_upsert_preserves_criticality(tmp_path, monkeypatch, owner):
     sql, values = cursor.execute.call_args.args
     assert "is_critical" not in sql
     assert "criticality_reason" not in sql
-    assert "ON CONFLICT (integration_id, external_id)" in sql
-    assert values == (INTEGRATION_ID, "123", "HR", "Human Resources", owner)
+    assert "INSERT INTO public.resources" in sql
+    assert "ON CONFLICT (integration_id, resource_type, provider_resource_id)" in sql
+    assert values == ("123", "HR", "Human Resources", owner, INTEGRATION_ID)
 
 
 @pytest.mark.parametrize("value", ["", "   ", "not-a-uuid"])

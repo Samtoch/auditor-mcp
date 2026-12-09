@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 
 from app.storage.postgres import PostgresClient
 
+
 class ExternalIdentityRepository:
     def __init__(
         self, database: PostgresClient, env_file: str | Path = ".env.local",
@@ -59,29 +60,36 @@ class ExternalIdentityRepository:
 
     def save_space(self, space: dict) -> str:
         """Upsert Atlassian metadata while preserving Moko criticality settings."""
+        if not isinstance(space["key"], str) or not space["key"].strip():
+            raise ValueError("Confluence space key is required")
         with self.database.session() as cursor:
             cursor.execute(
                 """
-                INSERT INTO public.confluence_spaces (
-                    integration_id, external_id, key, name,
-                    owner_account_id, last_synced_at
+                INSERT INTO public.resources (
+                    organization_id, integration_id, resource_type, provider_resource_id,
+                    resource_key, display_name, provider_metadata, last_synced_at
                 )
-                VALUES (%s, %s, %s, %s, %s, NOW())
-                ON CONFLICT (integration_id, external_id)
+                SELECT i.organization_id, i.id, 'confluence_space', %s, %s, %s,
+                       jsonb_strip_nulls(jsonb_build_object('owner_account_id', %s::text)), NOW()
+                FROM public.integrations i WHERE i.id = %s AND i.provider = 'atlassian'
+                ON CONFLICT (integration_id, resource_type, provider_resource_id)
                 DO UPDATE SET
-                    key = EXCLUDED.key,
-                    name = EXCLUDED.name,
-                    owner_account_id = EXCLUDED.owner_account_id,
+                    resource_key = EXCLUDED.resource_key,
+                    display_name = EXCLUDED.display_name,
+                    provider_metadata = EXCLUDED.provider_metadata,
                     updated_at = NOW(),
                     last_synced_at = NOW()
                 RETURNING id
                 """,
                 (
-                    self.integration_id,
                     space["id"],
                     space["key"],
                     space["name"],
                     space.get("spaceOwnerId"),
+                    self.integration_id,
                 ),
             )
-            return str(cursor.fetchone()[0])
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Atlassian integration not found")
+            return str(row[0])

@@ -7,7 +7,7 @@ from dotenv import dotenv_values
 from fastapi import HTTPException
 from httpx import AsyncClient
 
-from app.services.atlassian import AtlassianService
+from app.services.collection.atlassian import AtlassianService
 
 
 async def get_atlassian_service() -> AsyncIterator[AtlassianService]:

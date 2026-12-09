@@ -1,0 +1,20 @@
+$kind: http-request
+name: Review the Cyber queue for open Confluence findings
+url: "{{base_url}}/api/v1/atlassian/risk/findings?state=open"
+method: GET
+headers:
+  Authorization: "Bearer {{compliance_token}}"
+order: 5000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Open findings include a remediation recommendation", () => {
+        pm.response.to.have.status(200);
+        const findings = pm.response.json().records;
+        pm.expect(findings).to.be.an("array");
+        for (const finding of findings) {
+          pm.expect(finding.resolved_check_id).to.be.null;
+          pm.expect(finding.remediation).to.be.a("string").and.not.empty;
+        }
+      });

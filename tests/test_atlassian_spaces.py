@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.services.atlassian import AtlassianService
+from app.services.collection.atlassian import AtlassianService
 
 
 def run_listing(handler):

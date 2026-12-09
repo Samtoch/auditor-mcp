@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.models.audit import AuditEntry, EntryType, Turn
-from app.services.text import limit_words
+from app.services.audit.text import limit_words
 from app.storage import AuditRepository
 
 logger = logging.getLogger(__name__)

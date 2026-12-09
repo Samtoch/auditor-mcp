@@ -9,7 +9,7 @@ from app.config import Settings
 from app.mcp.tools import register_audit_tools
 from app.models import IdentitySettings
 from app.services import AuditService
-from app.services.identity_service import IdentityService
+from app.services.identity.verification import IdentityService
 from app.storage import JsonlAuditRepository
 
 logger = logging.getLogger(__name__)

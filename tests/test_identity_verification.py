@@ -8,7 +8,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.models import IdentitySettings, VerifiedIdentity
-from app.services.identity_service import IdentityService
+from app.services.identity.verification import IdentityService
 
 
 @pytest.fixture

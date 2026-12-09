@@ -10,7 +10,7 @@ from httpx import HTTPStatusError, Request, Response
 
 from app.api.main import create_app
 from app.api.routes.integration.connections import get_integration_service
-from app.services.integrations import IntegrationService
+from app.services.collection.integrations import IntegrationService
 
 ORG = "11111111-1111-4111-8111-111111111111"
 CLOUD = "22222222-2222-4222-8222-222222222222"
@@ -107,7 +107,7 @@ def test_creation_saves_ciphertext_and_syncs_new_integration(body, monkeypatch, 
     monkeypatch.setenv("MOKO_INTEGRATION_ID", ORG)  # Must not be used for this new integration.
     database = MagicMock()
     service = IntegrationService(database, Fernet.generate_key().decode())
-    with patch("app.services.integrations.AtlassianService") as cls:
+    with patch("app.services.collection.integrations.AtlassianService") as cls:
         atlassian = cls.return_value
         atlassian.get_access_token = AsyncMock(return_value="token")
         atlassian.sync_space_owners = AsyncMock(return_value=["owner-row"])
@@ -130,7 +130,7 @@ def test_creation_saves_ciphertext_and_syncs_new_integration(body, monkeypatch, 
 def test_token_failure_does_not_insert(body):
     database = MagicMock()
     service = IntegrationService(database, Fernet.generate_key().decode())
-    with patch("app.services.integrations.AtlassianService") as cls:
+    with patch("app.services.collection.integrations.AtlassianService") as cls:
         cls.return_value.get_access_token = AsyncMock(side_effect=ValueError("bad token response"))
         with pytest.raises(ValueError):
             asyncio.run(service.create(ORG, "Company Wiki", body["config"], body["credentials"]))

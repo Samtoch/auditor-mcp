@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from httpx import HTTPStatusError, RequestError, TimeoutException
 
 from app.api.dependencies.atlassian import get_atlassian_service
-from app.services.atlassian import AtlassianService
+from app.services.collection.atlassian import AtlassianService
 
 atlassian_router = APIRouter(prefix="/atlassian", tags=["Atlassian"])
 

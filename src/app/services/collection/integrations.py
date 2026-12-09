@@ -9,8 +9,8 @@ from httpx import AsyncClient, HTTPStatusError, RequestError
 from psycopg2 import Error as DatabaseError
 from psycopg2.extras import Json
 
-from app.services.atlassian import AtlassianService
-from app.storage.external_identities import ExternalIdentityRepository
+from app.services.collection.atlassian import AtlassianService
+from app.services.collection.external_identities import ExternalIdentityRepository
 from app.storage.postgres import PostgresClient
 
 
