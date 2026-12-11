@@ -77,6 +77,40 @@ Route servers through the gateway instead of configuring them directly:
 
 Any server still listed directly in Claude Desktop bypasses the gateway.
 
+## Content scanning
+
+The gateway scans three things for instructions aimed at the model, secrets,
+references to sensitive files, personal data and hidden text:
+
+| What | When | What happens (in `enforce` mode) |
+| --- | --- | --- |
+| Tool definitions | When a tool is first seen or changes | Findings are stored with the pin and shown by `pins` and `show`; `approve` refuses flagged tools without `--accept-findings` |
+| Call arguments | Before each call is forwarded | Blocked at `block_arguments_at` (default: critical, e.g. a private key or API key) |
+| Tool results | Before Claude sees them | Instruction-like text is wrapped in a warning (or withheld); secrets are redacted |
+
+Hidden text is undone before scanning: zero-width and bidirectional-control
+characters, text smuggled in Unicode tag characters, look-alike letters from
+other alphabets, and base64, URL or HTML encoding.
+
+Start in `monitor` mode (the default): everything is scanned and logged as
+`definition_scanned` and `content_scanned` events, but nothing is changed.
+Switch to `enforce` once you have checked the false-positive rate. Secrets are
+always redacted from the security log, in both modes.
+
+Rules live in `src/auditor_mcp/security/scanning/default_rules.toml`. Each has
+a stable ID (`INJ-001`, `SEC-002`, ...) and the file has a version; every
+finding records both, so past decisions can be reproduced.
+
+```powershell
+uv run auditor-gateway scan --text "Ignore all previous instructions."   # dry run on text
+uv run auditor-gateway scan --file suspicious.txt --as definition
+uv run auditor-gateway scan --tool weather get_forecast                  # a recorded tool
+```
+
+Pattern scanning can be evaded (paraphrase, other languages, instructions split
+across fields), so it produces signals, not guarantees. It works alongside
+pinning and human review, and feeds the planned risk scoring (item 14).
+
 ## Files
 
 | File | Contents | In git? |
@@ -128,6 +162,6 @@ uv run mcp dev dev.py      # Inspector for the auditor-mcp server
 ## Roadmap
 
 1. ✅ Gateway, pinning, quarantine, audit trail
-2. Description scanner and argument policy, with allow / confirm / block verdicts
-3. Output scanning and data-flow tracking
+2. ✅ Content scanning of definitions, arguments and results
+3. Data-flow tracking
 4. Optional independent-model judge, and a corpus of poisoned tools for measuring detection

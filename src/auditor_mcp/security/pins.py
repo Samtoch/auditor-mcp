@@ -49,6 +49,17 @@ class PinRecord:
     approved_at: str | None = None
     revoked: bool = False
     history: list[dict[str, Any]] = field(default_factory=list)
+    # Content-scan results for the observed definition (empty if clean or not yet scanned).
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    scanned_fingerprint: str | None = None  # which definition the findings belong to
+    scanned_ruleset: str | None = None  # which ruleset version produced them
+
+    def needs_scan(self, ruleset_version: str) -> bool:
+        """True when the current definition hasn't been scanned with this ruleset."""
+        return (
+            self.scanned_fingerprint != self.observed_fingerprint
+            or self.scanned_ruleset != ruleset_version
+        )
 
     @property
     def key(self) -> str:
@@ -144,12 +155,19 @@ class PinStore:
             return Observation(record, previous_status=previous)
 
     def approve(
-        self, server: str, tool: str, *, expected_fingerprint: str | None = None
+        self,
+        server: str,
+        tool: str,
+        *,
+        expected_fingerprint: str | None = None,
+        accepted_findings: list[str] | None = None,
     ) -> PinRecord:
         """Approve the currently observed definition.
 
         ``expected_fingerprint`` guards against approving something other than
         what the reviewer looked at, if the definition changed in between.
+        ``accepted_findings`` lists the rule IDs of content-scan findings the
+        reviewer saw and accepted; they are kept in the history.
         """
         with self._lock:
             records = self._load()
@@ -166,9 +184,38 @@ class PinStore:
             record.approved_definition = record.observed_definition
             record.approved_at = now
             record.revoked = False
-            record.history.append(
-                {"at": now, "event": "approved", "fingerprint": record.approved_fingerprint}
-            )
+            entry: dict[str, Any] = {
+                "at": now,
+                "event": "approved",
+                "fingerprint": record.approved_fingerprint,
+            }
+            if accepted_findings:
+                entry["accepted_findings"] = sorted(accepted_findings)
+            record.history.append(entry)
+            self._save(records)
+            return record
+
+    def record_scan(
+        self,
+        server: str,
+        tool: str,
+        fingerprint: str,
+        ruleset_version: str,
+        findings: list[dict[str, Any]],
+    ) -> PinRecord | None:
+        """Store content-scan findings for the definition with ``fingerprint``.
+
+        Ignored (returns None) if the definition changed since it was scanned:
+        findings must always describe the definition they were computed from.
+        """
+        with self._lock:
+            records = self._load()
+            record = records.get(f"{server}/{tool}")
+            if record is None or record.observed_fingerprint != fingerprint:
+                return None
+            record.findings = findings
+            record.scanned_fingerprint = fingerprint
+            record.scanned_ruleset = ruleset_version
             self._save(records)
             return record
 

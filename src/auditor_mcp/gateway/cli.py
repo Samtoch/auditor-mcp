@@ -7,6 +7,7 @@ Commands:
     show SERVER TOOL         show a tool's definition, and what changed since approval
     approve SERVER [TOOL]    approve the tool's current definition (or --all for the server)
     revoke SERVER TOOL       withdraw approval
+    scan                     dry-run the content scanner on text, a file or a recorded tool
 """
 
 from __future__ import annotations
@@ -28,6 +29,14 @@ from auditor_mcp.gateway.config import GatewayConfig
 from auditor_mcp.gateway.proxy import Gateway
 from auditor_mcp.logging_setup import configure_logging
 from auditor_mcp.security import PinRecord, PinStatus, PinStore
+from auditor_mcp.security.scanning import (
+    ContentScanner,
+    Finding,
+    Location,
+    ScanReport,
+    Severity,
+    load_ruleset,
+)
 from auditor_mcp.storage.events import JsonlEventLog
 
 logger = logging.getLogger(__name__)
@@ -65,13 +74,29 @@ def _pins(config: GatewayConfig) -> int:
         print("No tools recorded yet. Run 'auditor-gateway refresh'.")
         return 0
     width = max(len(r.key) for r in records)
-    print(f"{'TOOL':<{width}}  {'STATUS':<9}  FINGERPRINT")
+    print(f"{'TOOL':<{width}}  {'STATUS':<9}  {'FINGERPRINT':<12}  FINDINGS")
     for r in records:
-        print(f"{r.key:<{width}}  {r.status.value:<9}  {r.observed_fingerprint[:12]}")
+        print(
+            f"{r.key:<{width}}  {r.status.value:<9}  {r.observed_fingerprint[:12]:<12}  "
+            f"{_findings_label(r)}"
+        )
     pending = [r for r in records if not r.is_trusted]
     if pending:
         print(f"\n{len(pending)} tool(s) quarantined. Review with 'show', then 'approve'.")
     return 0
+
+
+def _findings_label(record: PinRecord) -> str:
+    if record.scanned_fingerprint != record.observed_fingerprint:
+        return "not scanned"
+    if not record.findings:
+        return "-"
+    top = _max_severity(record)
+    return f"{len(record.findings)} (max {top.label})" if top is not None else "-"
+
+
+def _max_severity(record: PinRecord) -> Severity | None:
+    return max((Severity.parse(f["severity"]) for f in record.findings), default=None)
 
 
 def _show(config: GatewayConfig, server: str, tool: str) -> int:
@@ -87,16 +112,36 @@ def _show(config: GatewayConfig, server: str, tool: str) -> int:
         print(_diff(record))
     else:
         print(json.dumps(record.observed_definition, indent=2, ensure_ascii=False))
+    print()
+    if record.scanned_fingerprint != record.observed_fingerprint:
+        print("Content scan: not scanned yet (run 'auditor-gateway refresh').")
+    elif record.findings:
+        print(f"Content scan ({record.scanned_ruleset}): {len(record.findings)} finding(s)")
+        _print_findings([Finding.from_dict(f) for f in record.findings])
+    else:
+        print(f"Content scan ({record.scanned_ruleset}): no findings.")
     print(
         "\nRead the description and every parameter description carefully: look for "
         "instructions to the model, references to files, secrets or other tools, and "
-        "hidden or encoded text."
+        "hidden or encoded text. The scanner helps, but cannot catch everything."
     )
     return 0
 
 
+def _print_findings(findings: list[Finding]) -> None:
+    for f in findings:
+        hidden = f" [hidden: {f.decoded_from}]" if f.decoded_from else ""
+        print(f"  {f.severity.label.upper():<8} {f.rule_id:<8} {f.title}{hidden}")
+        print(f"           at {f.path}: {f.evidence}")
+
+
 def _approve(
-    config: GatewayConfig, server: str, tool: str | None, approve_all: bool, fingerprint: str | None
+    config: GatewayConfig,
+    server: str,
+    tool: str | None,
+    approve_all: bool,
+    fingerprint: str | None,
+    accept_findings: bool = False,
 ) -> int:
     store = PinStore(config.pins_file)
     if approve_all:
@@ -114,15 +159,47 @@ def _approve(
         print("Give a TOOL name, or --all to approve every quarantined tool of the server.")
         return 2
 
+    threshold = config.scanning.approval_requires_ack_at
+    refused = 0
+    approved = 0
     for record in targets:
+        flagged = _flagged_findings(record, threshold)
+        if flagged and not accept_findings:
+            refused += 1
+            print(
+                f"Not approved: {record.key} has {len(flagged)} content-scan finding(s) at "
+                f"{threshold.label} or above ({', '.join(sorted({f.rule_id for f in flagged}))})."
+            )
+            print(
+                f"  Review them with 'show {record.server} {record.tool}'. To approve anyway, "
+                "add --accept-findings."
+            )
+            continue
+        if record.scanned_fingerprint != record.observed_fingerprint:
+            print(f"Note: {record.key} has not been content-scanned yet.")
         try:
-            store.approve(record.server, record.tool, expected_fingerprint=fingerprint)
+            store.approve(
+                record.server,
+                record.tool,
+                expected_fingerprint=fingerprint,
+                accepted_findings=[f.rule_id for f in flagged] if flagged else None,
+            )
         except ValueError as exc:
             print(exc)
             return 1
+        approved += 1
         print(f"Approved {record.key} ({record.observed_fingerprint[:12]})")
-    print("Restart Claude Desktop (or start a new chat) so it re-lists the tools.")
-    return 0
+    if approved:
+        print("Restart Claude Desktop (or start a new chat) so it re-lists the tools.")
+    return 1 if refused else 0
+
+
+def _flagged_findings(record: PinRecord, threshold: Severity) -> list[Finding]:
+    """Findings at or above the threshold, for the definition about to be approved."""
+    if record.scanned_fingerprint != record.observed_fingerprint:
+        return []
+    findings = [Finding.from_dict(f) for f in record.findings]
+    return [f for f in findings if f.severity >= threshold]
 
 
 def _revoke(config: GatewayConfig, server: str, tool: str) -> int:
@@ -133,6 +210,51 @@ def _revoke(config: GatewayConfig, server: str, tool: str) -> int:
         return 1
     print(f"Revoked {server}/{tool}.")
     return 0
+
+
+def _scan(
+    config: GatewayConfig,
+    text: str | None,
+    file: Path | None,
+    tool: list[str] | None,
+    location: str,
+) -> int:
+    """Dry run: show what the scanner finds, without starting the gateway."""
+    scanner = ContentScanner(
+        load_ruleset(config.scanning.ruleset), max_scan_chars=config.scanning.max_scan_chars
+    )
+    if tool:
+        server, name = tool
+        record = PinStore(config.pins_file).get(server, name)
+        if record is None:
+            print(f"No record for {server}/{name}. Run 'auditor-gateway refresh' first.")
+            return 1
+        others = sorted({r.tool for r in PinStore(config.pins_file).all() if r.server != server})
+        report = scanner.scan_definition(record.observed_definition, others)
+        subject = f"definition of {record.key}"
+    else:
+        if file is not None:
+            content = file.read_text(encoding="utf-8")
+            subject = str(file)
+        else:
+            content = text or ""
+            subject = "text"
+        report = scanner.scan_text(content, Location(location), "text")
+        subject = f"{subject} (as {location})"
+    _print_report(subject, report)
+    return 0
+
+
+def _print_report(subject: str, report: ScanReport) -> None:
+    print(f"Scanned {subject}: {report.scanned_chars} characters, ruleset {report.ruleset_version}")
+    if report.truncated:
+        print("Warning: input was longer than max_scan_chars; only the start was scanned.")
+    if not report.findings:
+        print("No findings.")
+        return
+    top = report.max_severity
+    print(f"{len(report.findings)} finding(s), highest: {top.label if top is not None else '-'}")
+    _print_findings(list(report.findings))
 
 
 def _diff(record: PinRecord) -> str:
@@ -169,9 +291,28 @@ def _parser() -> argparse.ArgumentParser:
     approve.add_argument("tool", nargs="?")
     approve.add_argument("--all", action="store_true", help="approve every quarantined tool")
     approve.add_argument("--fingerprint", help="only approve if the fingerprint starts with this")
+    approve.add_argument(
+        "--accept-findings",
+        action="store_true",
+        help="approve even if the content scan flagged the definition",
+    )
     revoke = sub.add_parser("revoke", help="withdraw approval")
     revoke.add_argument("server")
     revoke.add_argument("tool")
+    scan = sub.add_parser("scan", help="dry-run the content scanner")
+    source = scan.add_mutually_exclusive_group(required=True)
+    source.add_argument("--text", help="text to scan")
+    source.add_argument("--file", type=Path, help="a UTF-8 text file to scan")
+    source.add_argument(
+        "--tool", nargs=2, metavar=("SERVER", "TOOL"), help="a recorded tool's definition"
+    )
+    scan.add_argument(
+        "--as",
+        dest="location",
+        choices=[loc.value for loc in Location],
+        default=Location.RESULT.value,
+        help="treat --text/--file as a definition, arguments or a result (default: result)",
+    )
     return parser
 
 
@@ -191,9 +332,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         case "show":
             return _show(config, args.server, args.tool)
         case "approve":
-            return _approve(config, args.server, args.tool, args.all, args.fingerprint)
+            return _approve(
+                config, args.server, args.tool, args.all, args.fingerprint, args.accept_findings
+            )
         case "revoke":
             return _revoke(config, args.server, args.tool)
+        case "scan":
+            return _scan(config, args.text, args.file, args.tool, args.location)
     return 2
 
 
