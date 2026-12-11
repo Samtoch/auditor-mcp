@@ -7,21 +7,10 @@ from mcp.server.mcpserver import MCPServer
 from app import __version__
 from app.config import Settings
 from app.mcp.tools import register_audit_tools
-from app.models import IdentitySettings
 from app.services import AuditService
-from app.services.identity.verification import IdentityService
 from app.storage import JsonlAuditRepository
 
 logger = logging.getLogger(__name__)
-
-# this is from the database
-identity_settings = IdentitySettings(
-    issuer="https://login.microsoftonline.com/<Tenant-id>/v2.0",
-    audience="client-id",
-    allowed_organization_ids=("<Tenant-id>",),
-)
-
-access_token = "test-one"
 
 def build_instructions(word_limit: int) -> str:
     """Server-level instructions that clients pass to the model."""
@@ -43,19 +32,12 @@ def create_server(settings: Settings | None = None) -> MCPServer:
 
     repository = JsonlAuditRepository(settings.log_file)
     service = AuditService(repository, word_limit=settings.word_limit)
-    identity_service = IdentityService(identity_settings)
-    
-    identity = identity_service.validate_token(access_token)
-    
-    print(identity)
     mcp = MCPServer(
         settings.server_name,
         version=__version__,
         instructions=build_instructions(settings.word_limit),
     )
-    
-    if not identity: 
-        register_audit_tools(mcp, service)
+    register_audit_tools(mcp, service)
 
     logger.info("Audit log: %s", repository.path)
     return mcp
