@@ -1,0 +1,22 @@
+$kind: http-request
+name: Request approval for a critical space rename
+url: "{{base_url}}/api/v1/atlassian/integrations/{{integration_id}}/spaces/{{space_id}}/rename-requests"
+method: POST
+headers:
+  Authorization: "Bearer {{gateway_token}}"
+  X-Atlassian-Access-Token: "{{atlassian_access_token}}"
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"name":"{{new_space_name}}"}'
+order: 3000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("The rename is pending independent approval", () => {
+        pm.response.to.have.status(202);
+        const result = pm.response.json();
+        pm.expect(result.state).to.eql("pending");
+        pm.expect(result.request_id).to.match(/^[0-9a-f-]{36}$/);
+      });

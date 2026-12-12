@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from mcp.types import Tool
 
-from auditor_mcp.security import PinStatus, PinStore, fingerprint, to_definition
+from app.security import PinStatus, PinStore, fingerprint, to_definition
 
 FORECAST = {
     "name": "get_forecast",

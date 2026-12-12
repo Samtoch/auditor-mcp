@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from auditor_mcp.config import Settings
-from auditor_mcp.services import AuditService
-from auditor_mcp.storage import JsonlAuditRepository
+from app.config import Settings
+from app.services import AuditService
+from app.storage import JsonlAuditRepository
 
 
 @pytest.fixture
