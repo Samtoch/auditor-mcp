@@ -22,6 +22,8 @@ class EventType(StrEnum):
     TOOL_CALL_BLOCKED = "tool_call_blocked"
     TOOL_RESULT = "tool_result"
     TOOL_CALL_FAILED = "tool_call_failed"
+    DEFINITION_SCANNED = "definition_scanned"  # content scan of a new or changed definition
+    CONTENT_SCANNED = "content_scanned"  # findings in call arguments or a tool result
 
 
 @dataclass(frozen=True, slots=True)

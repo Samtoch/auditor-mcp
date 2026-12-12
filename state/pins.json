@@ -36,7 +36,7 @@
         }
       },
       "first_seen": "2026-11-08T12:05:11+00:00",
-      "last_seen": "2026-11-11T18:33:49+00:00",
+      "last_seen": "2026-12-06T21:38:54+00:00",
       "approved_fingerprint": "0432ce6f8964101f9b125290f4ab8a8d0c6bc6560bab20a71aa3d510f942a796",
       "approved_definition": {
         "name": "get_alerts",
@@ -118,7 +118,7 @@
         }
       },
       "first_seen": "2026-11-08T12:05:11+00:00",
-      "last_seen": "2026-11-11T18:33:49+00:00",
+      "last_seen": "2026-12-06T21:38:54+00:00",
       "approved_fingerprint": "76e6e2215c6eb51ad31f3d20dada058351bbb8f6e72d38a0bbc233617a5fccb4",
       "approved_definition": {
         "name": "get_forecast",

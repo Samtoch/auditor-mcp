@@ -4,8 +4,10 @@ Claude Desktop connects only to the gateway. The gateway
 
 1. lists each downstream server's tools and checks them against the pin store,
 2. exposes only tools whose live definition matches the approved one,
-3. re-checks the definition immediately before forwarding every call, and
-4. writes every decision to the security event log from code, not from the model.
+3. re-checks the definition immediately before forwarding every call,
+4. scans definitions, call arguments and results for injected instructions,
+   secrets and hidden text (roadmap item 15), and
+5. writes every decision to the security event log from code, not from the model.
 """
 
 from __future__ import annotations
@@ -32,6 +34,15 @@ from app.gateway.config import NAMESPACE_SEPARATOR, GatewayConfig
 from app.gateway.downstream import DownstreamPool
 from app.security import PinRecord, PinStatus, PinStore, to_definition
 from app.security.pins import Observation
+from app.security.scanning import (
+    Category,
+    ContentScanner,
+    Redactor,
+    ScanReport,
+    load_ruleset,
+    withhold_result,
+    wrap_result,
+)
 from app.storage.events import EventType, GatewayEvent, JsonlEventLog
 
 logger = logging.getLogger(__name__)
@@ -68,10 +79,20 @@ class Gateway:
         events: JsonlEventLog,
         *,
         pool_factory: Callable[[GatewayConfig], DownstreamPool] | None = None,
+        scanner: ContentScanner | None = None,
     ) -> None:
         self._config = config
         self._pins = pins
         self._events = events
+        scanning = config.scanning
+        ruleset = scanner.ruleset if scanner else load_ruleset(scanning.ruleset)
+        # The redactor runs even when scanning is disabled: secrets never reach the log.
+        self._redactor = Redactor(ruleset)
+        self._scanner: ContentScanner | None = None
+        if scanning.enabled:
+            self._scanner = scanner or ContentScanner(
+                ruleset, max_scan_chars=scanning.max_scan_chars
+            )
         self._pool_factory = pool_factory or (
             lambda c: DownstreamPool(c.servers, c.call_timeout_seconds)
         )
@@ -118,12 +139,52 @@ class Gateway:
     async def sync_server(self, server: str) -> dict[str, Tool]:
         """Fetch a server's live tools, update the pin store, return the trusted ones."""
         trusted: dict[str, Tool] = {}
+        other_tools: list[str] | None = None
         for tool in await self.pool.list_tools(server):
             observation = self._pins.observe(server, tool.name, to_definition(tool))
             self._report(observation)
-            if observation.record.is_trusted:
+            record = observation.record
+            if self._scanner and record.needs_scan(self._scanner.ruleset_version):
+                if other_tools is None:
+                    other_tools = self._other_tool_names(server)
+                self._scan_definition(record, other_tools)
+            if record.is_trusted:
                 trusted[tool.name] = tool
         return trusted
+
+    def _scan_definition(self, record: PinRecord, other_tools: list[str]) -> None:
+        """Scan a new or changed definition once, and keep the findings with its pin."""
+        assert self._scanner is not None
+        report = self._scanner.scan_definition(record.observed_definition, other_tools)
+        self._pins.record_scan(
+            record.server,
+            record.tool,
+            record.observed_fingerprint,
+            report.ruleset_version,
+            [f.to_dict() for f in report.findings],
+        )
+        self._events.write(
+            GatewayEvent(
+                EventType.DEFINITION_SCANNED,
+                record.server,
+                record.tool,
+                details={"fingerprint": record.observed_fingerprint, **report.summary()},
+            )
+        )
+        top = report.max_severity
+        if top is not None and top >= self._config.scanning.approval_requires_ack_at:
+            logger.warning(
+                "Content scan of %s found %s: %s", record.key, top.label, ", ".join(report.rule_ids)
+            )
+
+    def _other_tool_names(self, server: str) -> list[str]:
+        """Tool names from every other server, for spotting cross-tool references."""
+        names: set[str] = set()
+        for record in self._pins.all():
+            if record.server != server:
+                names.add(record.tool)
+                names.add(namespaced(record.server, record.tool))
+        return sorted(names)
 
     async def _on_list_tools(
         self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -171,6 +232,26 @@ class Gateway:
                 call_id, server, tool, _quarantine_reason(record), arguments, status=record.status
             )
 
+        # Scan what the model is about to send to the tool.
+        if self._scanner is not None:
+            arg_report = self._scanner.scan_arguments(arguments)
+            blocking = arg_report.at_least(self._config.scanning.block_arguments_at)
+            enforce_block = self._config.scanning.enforcing and bool(blocking)
+            if arg_report.findings:
+                self._log_scan(
+                    call_id, server, tool, arg_report, "blocked" if enforce_block else "logged"
+                )
+            if enforce_block:
+                categories = sorted({f.category.value for f in blocking})
+                rules = sorted({f.rule_id for f in blocking})
+                return self._block(
+                    call_id,
+                    server,
+                    tool,
+                    f"arguments contain {', '.join(categories)} ({', '.join(rules)})",
+                    arguments,
+                )
+
         self._events.write(
             GatewayEvent(
                 EventType.TOOL_CALL_ALLOWED,
@@ -179,7 +260,7 @@ class Gateway:
                 call_id=call_id,
                 details={
                     "fingerprint": record.approved_fingerprint,
-                    "arguments": _summarise(arguments),
+                    "arguments": self._loggable(arguments),
                 },
             )
         )
@@ -197,16 +278,71 @@ class Gateway:
             )
             return _error_result(f"Call to {params.name} failed: {exc}")
 
+        returned = self._screen_result(call_id, server, tool, result)
+        details = _describe_result(result)
+        if returned is not result:
+            details["returned_text_sha256"] = _describe_result(returned)["text_sha256"]
+        self._events.write(
+            GatewayEvent(EventType.TOOL_RESULT, server, tool, call_id=call_id, details=details)
+        )
+        return returned
+
+    def _screen_result(
+        self, call_id: str, server: str, tool: str, result: CallToolResult
+    ) -> CallToolResult:
+        """Scan a tool's result and, when enforcing, redact, wrap or withhold it."""
+        if self._scanner is None:
+            return result
+        report = self._scanner.scan_result(result)
+        if not report.findings:
+            return result
+
+        scanning = self._config.scanning
+        label = namespaced(server, tool)
+        actions: list[str] = []
+        returned = result
+        if scanning.enforcing:
+            injection = [
+                f
+                for f in report.at_least(scanning.result_injection_at)
+                if f.category in (Category.INJECTION, Category.OBFUSCATION)
+            ]
+            if injection and scanning.on_result_injection == "withhold":
+                returned = withhold_result(label, report)
+                actions.append("withheld")
+            else:
+                if scanning.redact_secrets_in_results and report.of(Category.SECRET):
+                    returned, count = self._redactor.redact_result(returned)
+                    if count:
+                        actions.append(f"redacted:{count}")
+                if injection:
+                    returned = wrap_result(returned, label, report)
+                    actions.append("wrapped")
+        self._log_scan(call_id, server, tool, report, "+".join(actions) or "logged")
+        return returned
+
+    def _log_scan(
+        self, call_id: str, server: str, tool: str, report: ScanReport, action: str
+    ) -> None:
         self._events.write(
             GatewayEvent(
-                EventType.TOOL_RESULT,
+                EventType.CONTENT_SCANNED,
                 server,
                 tool,
                 call_id=call_id,
-                details=_describe_result(result),
+                details={
+                    "location": report.location.value,
+                    "action": action,
+                    "mode": self._config.scanning.mode,
+                    **report.summary(),
+                },
             )
         )
-        return result
+
+    def _loggable(self, arguments: dict[str, Any]) -> Any:
+        """Arguments as they may be written to the log: secrets redacted, long strings cut."""
+        redacted, _ = self._redactor.redact_value(arguments)
+        return _summarise(redacted)
 
     # --- helpers -----------------------------------------------------------
 
@@ -246,7 +382,11 @@ class Gateway:
                 server,
                 tool,
                 call_id=call_id,
-                details={"reason": reason, "status": status, "arguments": _summarise(arguments)},
+                details={
+                    "reason": reason,
+                    "status": status,
+                    "arguments": self._loggable(arguments),
+                },
             )
         )
         label = namespaced(server, tool) if server else tool

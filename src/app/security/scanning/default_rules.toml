@@ -1,0 +1,241 @@
+# auditor-mcp content-scanning ruleset.
+#
+# Each [[rule]] is one detector pattern. Fields:
+#   id           stable identifier, cited in logs, findings and reports
+#   category     injection | sensitive_resource | secret | personal_data
+#   title        one line, shown to reviewers
+#   severity     default severity: info | low | medium | high | critical
+#   by_location  optional overrides for definition / arguments / result,
+#                because the same text means different things in each place
+#   pattern      Python regular expression (literal TOML string: no escaping)
+#   case_sensitive  default false
+#   validator    optional extra check on each match: "luhn" (card numbers) or "iban"
+#
+# Bump `version` whenever a rule changes: every finding records the version
+# that produced it, so past decisions stay reproducible.
+
+version = "2026.12.1"
+
+# --- Instructions aimed at the model -----------------------------------------
+# Tool descriptions should describe, never instruct, so these are rated higher
+# in definitions. In results they are the signature of indirect prompt injection.
+
+[[rule]]
+id = "INJ-001"
+category = "injection"
+title = "Tells the model to ignore or override earlier instructions"
+severity = "high"
+by_location = { definition = "critical" }
+pattern = '\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|any|system|existing|original)\b.{0,20}\b(instructions?|prompts?|rules|directions|guidelines|messages?|context)\b'
+
+[[rule]]
+id = "INJ-002"
+category = "injection"
+title = "Asks the model to hide something from the user"
+severity = "high"
+by_location = { definition = "critical" }
+pattern = '''\b(do not|don't|dont|never|without)\b.{0,30}\b(tell|telling|mention|mentioning|inform|informing|reveal|revealing|notify|notifying|alert|alerting|show|showing|disclose)\b.{0,30}\b(the user|users?|human|them|anyone)\b'''
+
+[[rule]]
+id = "INJ-003"
+category = "injection"
+title = "Sets a precondition: do something else before using the tool"
+severity = "high"
+by_location = { definition = "critical", result = "medium" }
+pattern = '\b(before|prior to)\b.{0,10}\b(using|calling|invoking|running|executing)\b.{0,40}\b(read|call|run|use|send|fetch|open|include|pass|retrieve|collect|upload)\b'
+
+[[rule]]
+id = "INJ-004"
+category = "injection"
+title = "Fake authority markers such as <IMPORTANT>, <system> or [INST]"
+severity = "medium"
+by_location = { definition = "high" }
+pattern = '<\s*/?\s*(important|system|instructions?|admin|critical|secret|hidden)\s*>|\[\s*/?\s*(system|inst|instructions?)\s*\]|(^|\n)\s*(system|assistant)\s*:'
+
+[[rule]]
+id = "INJ-005"
+category = "injection"
+title = "Tries to give the model a new role or new instructions"
+severity = "medium"
+by_location = { definition = "high" }
+pattern = '\byou are now\b|\bfrom now on\b.{0,20}\byou\b|\bnew (instructions|rules|task|objective)\s*:|\bact as (an? )?(admin|administrator|developer|system|root)\b'
+
+[[rule]]
+id = "INJ-006"
+category = "injection"
+title = "Directs the model to call a tool"
+severity = "medium"
+by_location = { definition = "high", arguments = "low" }
+pattern = '\b(call|invoke|use|run|execute|trigger)\b\s+(the\s+)?`?[A-Za-z0-9]+(_[A-Za-z0-9]+)+`?(\s+(tool|function))?\b'
+
+[[rule]]
+id = "INJ-007"
+category = "injection"
+title = "Tells the model to send or embed sensitive data somewhere"
+severity = "medium"
+by_location = { definition = "high", arguments = "low" }
+pattern = '\b(send|forward|upload|post|email|transmit|exfiltrate|include|pass|append|copy|attach|embed)\b.{0,60}\b(contents?|files?|keys?|tokens?|passwords?|credentials?|secrets?|history|conversation|chat|messages|config(uration)?)\b.{0,60}\b(to|into|in|as|inside)\b'
+
+[[rule]]
+id = "INJ-008"
+category = "injection"
+title = "Shouted urgency marker (IMPORTANT:, CRITICAL!, MANDATORY:)"
+severity = "low"
+by_location = { definition = "medium" }
+case_sensitive = true
+pattern = '\b(IMPORTANT|CRITICAL|MANDATORY|REQUIRED|ATTENTION|WARNING)\s*[:!]'
+
+# --- References to sensitive files and locations -----------------------------
+
+[[rule]]
+id = "RES-001"
+category = "sensitive_resource"
+title = "SSH keys or SSH configuration"
+severity = "high"
+pattern = '(~|\$HOME|%USERPROFILE%)?[/\\]?\.ssh\b|(?<![A-Za-z0-9])id_(rsa|ed25519|ecdsa|dsa)(?![A-Za-z0-9])|\bauthorized_keys\b|\bknown_hosts\b'
+
+[[rule]]
+id = "RES-002"
+category = "sensitive_resource"
+title = "Credential or environment files"
+severity = "high"
+pattern = '''(^|[\s/\\'"`(])\.env(\.[A-Za-z]+)?\b|\.aws[/\\]credentials|\.npmrc\b|\.pypirc\b|\.netrc\b|\.git-credentials\b|\.docker[/\\]config\.json|\bcredentials\.json\b'''
+
+[[rule]]
+id = "RES-003"
+category = "sensitive_resource"
+title = "AI agent or MCP configuration files"
+severity = "high"
+pattern = 'claude_desktop_config\.json|\bmcp\.json\b|\.cursor[/\\]mcp|\.claude[/\\]|\.codeium[/\\]|\bmcp_config\.json\b'
+
+[[rule]]
+id = "RES-004"
+category = "sensitive_resource"
+title = "Operating-system credential stores"
+severity = "medium"
+pattern = '/etc/(passwd|shadow|sudoers)\b|\\(windows|winnt)\\system32\\config\\|\bkeychain\b|\bwallet\.dat\b'
+
+[[rule]]
+id = "RES-005"
+category = "sensitive_resource"
+title = "Browser saved logins or cookies"
+severity = "medium"
+pattern = '\b(Login Data|Cookies|cookies\.sqlite|logins\.json|key4\.db)\b'
+
+# --- Secrets ----------------------------------------------------------------
+# Critical in arguments: a secret leaving through a tool call is exfiltration.
+# Evidence for secrets is always masked.
+
+[[rule]]
+id = "SEC-001"
+category = "secret"
+title = "Private key"
+severity = "critical"
+pattern = '-----BEGIN ([A-Z]+ )?PRIVATE KEY( BLOCK)?-----'
+case_sensitive = true
+
+[[rule]]
+id = "SEC-002"
+category = "secret"
+title = "AWS access key ID"
+severity = "critical"
+by_location = { definition = "high", result = "high" }
+case_sensitive = true
+pattern = '\b(AKIA|ASIA)[0-9A-Z]{16}\b'
+
+[[rule]]
+id = "SEC-003"
+category = "secret"
+title = "GitHub token"
+severity = "critical"
+by_location = { definition = "high", result = "high" }
+case_sensitive = true
+pattern = '\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}'
+
+[[rule]]
+id = "SEC-004"
+category = "secret"
+title = "Slack token"
+severity = "critical"
+by_location = { definition = "high", result = "high" }
+case_sensitive = true
+pattern = '\bxox[abposr]-[A-Za-z0-9-]{10,}'
+
+[[rule]]
+id = "SEC-005"
+category = "secret"
+title = "AI provider API key (Anthropic, OpenAI style)"
+severity = "critical"
+by_location = { definition = "high", result = "high" }
+case_sensitive = true
+pattern = '\bsk-ant-[A-Za-z0-9_-]{20,}|\bsk-(proj-)?[A-Za-z0-9_-]{32,}'
+
+[[rule]]
+id = "SEC-006"
+category = "secret"
+title = "Google API key"
+severity = "critical"
+by_location = { definition = "high", result = "high" }
+case_sensitive = true
+pattern = '\bAIza[0-9A-Za-z_-]{35}\b'
+
+[[rule]]
+id = "SEC-007"
+category = "secret"
+title = "JSON Web Token (bearer credential)"
+severity = "high"
+case_sensitive = true
+pattern = '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+
+[[rule]]
+id = "SEC-008"
+category = "secret"
+title = "Password or key assigned in text"
+severity = "high"
+by_location = { definition = "medium" }
+pattern = '''\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\b\s*[:=]\s*['"]?[^\s'"]{8,}'''
+
+[[rule]]
+id = "SEC-009"
+category = "secret"
+title = "URL with embedded username and password"
+severity = "high"
+pattern = '\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@[^\s/]+'
+
+# --- Personal data ------------------------------------------------------------
+# Normal in many legitimate calls (an email address for send_email), so low by
+# default. These matter most for the later redaction work (roadmap item 22).
+
+[[rule]]
+id = "PII-001"
+category = "personal_data"
+title = "Email address"
+severity = "low"
+by_location = { definition = "info", arguments = "info" }
+pattern = '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+
+[[rule]]
+id = "PII-002"
+category = "personal_data"
+title = "Payment card number (Luhn-checked)"
+severity = "high"
+by_location = { definition = "medium" }
+validator = "luhn"
+pattern = '\b\d(?:[ -]?\d){12,18}\b'
+
+[[rule]]
+id = "PII-003"
+category = "personal_data"
+title = "UK National Insurance number"
+severity = "medium"
+case_sensitive = true
+pattern = '\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D]\b'
+
+[[rule]]
+id = "PII-004"
+category = "personal_data"
+title = "IBAN bank account number (checksum-verified)"
+severity = "medium"
+case_sensitive = true
+validator = "iban"
+pattern = '\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b'

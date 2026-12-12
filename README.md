@@ -25,9 +25,9 @@ Claude Desktop ──► auditor-gateway ──► weather, filesystem, ... (dow
 | Shadowing via tool names | Tools are namespaced as `<server>__<tool>`, so names can't collide |
 | Secrets leaking to third-party servers | Downstream servers get a minimal environment; pass variables explicitly |
 
-What phase 1 does **not** do yet: inspect arguments, scan descriptions or
-results for injected instructions, or track data flow. Approval is only as good
-as your review, so read the definition before approving it.
+Review tool definitions before approving them. Content scanning adds signals
+for definitions, arguments, and results. Data-flow tracking remains on the
+roadmap.
 
 ## Gateway setup
 
@@ -72,6 +72,40 @@ Route servers through the gateway instead of configuring them directly:
 ```
 
 Any server still listed directly in Claude Desktop bypasses the gateway.
+
+## Content scanning
+
+The gateway scans three things for instructions aimed at the model, secrets,
+references to sensitive files, personal data and hidden text:
+
+| What | When | What happens (in `enforce` mode) |
+| --- | --- | --- |
+| Tool definitions | When a tool is first seen or changes | Findings are stored with the pin and shown by `pins` and `show`; `approve` refuses flagged tools without `--accept-findings` |
+| Call arguments | Before each call is forwarded | Blocked at `block_arguments_at` (default: critical, e.g. a private key or API key) |
+| Tool results | Before Claude sees them | Instruction-like text is wrapped in a warning (or withheld); secrets are redacted |
+
+Hidden text is undone before scanning: zero-width and bidirectional-control
+characters, text smuggled in Unicode tag characters, look-alike letters from
+other alphabets, and base64, URL or HTML encoding.
+
+Start in `monitor` mode (the default): everything is scanned and logged as
+`definition_scanned` and `content_scanned` events, but nothing is changed.
+Switch to `enforce` once you have checked the false-positive rate. Secrets are
+always redacted from the security log, in both modes.
+
+Rules live in `src/app/security/scanning/default_rules.toml`. Each has
+a stable ID (`INJ-001`, `SEC-002`, ...) and the file has a version; every
+finding records both, so past decisions can be reproduced.
+
+```powershell
+uv run auditor-gateway scan --text "Ignore all previous instructions."   # dry run on text
+uv run auditor-gateway scan --file suspicious.txt --as definition
+uv run auditor-gateway scan --tool weather get_forecast                  # a recorded tool
+```
+
+Pattern scanning can be evaded (paraphrase, other languages, instructions split
+across fields), so it produces signals, not guarantees. It works alongside
+pinning and human review.
 
 ## Gateway files
 
@@ -366,3 +400,10 @@ uv run mcp dev dev.py
 4. Call that function from `create_server()` in `mcp/server.py`.
 
 Website endpoints belong in `api/` and should call the same shared services.
+
+## Gateway roadmap
+
+1. ✅ Gateway, pinning, quarantine, audit trail
+2. ✅ Content scanning of definitions, arguments and results
+3. Data-flow tracking
+4. Optional independent-model judge, and a corpus of poisoned tools for measuring detection
