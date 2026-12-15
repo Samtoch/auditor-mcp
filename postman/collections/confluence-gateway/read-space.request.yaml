@@ -1,0 +1,20 @@
+$kind: http-request
+name: Read a space under an active allow policy
+description: Use a linked Atlassian account with permission to view a space with an active allow policy.
+url: "{{base_url}}/api/v1/atlassian/integrations/{{integration_id}}/spaces/{{space_id}}/read-requests"
+method: POST
+headers:
+  Authorization: "Bearer {{gateway_token}}"
+  X-Atlassian-Access-Token: "{{atlassian_access_token}}"
+order: 2000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Confluence returned policy-authorized space metadata", () => {
+        pm.response.to.have.status(200);
+        const result = pm.response.json();
+        pm.expect(result.request_id).to.match(/^[0-9a-f-]{36}$/);
+        pm.expect(result.decision.effect).to.eql("ALLOW");
+        pm.expect(result.space).to.have.all.keys("id", "key", "name");
+      });

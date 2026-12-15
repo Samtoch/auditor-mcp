@@ -1,0 +1,16 @@
+$kind: http-request
+name: Review Confluence compliance evidence
+url: "{{base_url}}/api/v1/atlassian/governance/evidence?space_id={{space_id}}&limit=10"
+method: GET
+headers:
+  Authorization: "Bearer {{compliance_token}}"
+order: 4000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Compliance evidence is returned without caching", () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.headers.get("Cache-Control")).to.eql("no-store");
+        pm.expect(pm.response.json().records).to.be.an("array");
+      });

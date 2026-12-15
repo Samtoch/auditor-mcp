@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from auditor_mcp.gateway import DownstreamServer, Gateway, GatewayConfig
-from auditor_mcp.security import PinStore
-from auditor_mcp.storage.events import JsonlEventLog
+from app.gateway import DownstreamServer, Gateway, GatewayConfig
+from app.security import PinStore
+from app.storage.events import JsonlEventLog
 
 pytestmark = pytest.mark.anyio
 

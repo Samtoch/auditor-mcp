@@ -1,7 +1,7 @@
 import json
 
-from auditor_mcp.models import AuditEntry, EntryType
-from auditor_mcp.storage import JsonlAuditRepository
+from app.models import AuditEntry, EntryType
+from app.storage import JsonlAuditRepository
 
 
 def test_round_trip(repository: JsonlAuditRepository) -> None:

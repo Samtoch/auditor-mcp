@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from auditor_mcp.gateway.cli import main
-from auditor_mcp.security import PinStatus, PinStore
+from app.gateway.cli import main
+from app.security import PinStatus, PinStore
 
 TOOL = {"name": "echo", "description": "Echo.", "input_schema": {"type": "object"}}
 

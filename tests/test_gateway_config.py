@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from auditor_mcp.gateway import GatewayConfig
-from auditor_mcp.gateway.proxy import namespaced, split_name
+from app.gateway import GatewayConfig
+from app.gateway.proxy import namespaced, split_name
 
 
 def _write(tmp_path: Path, text: str) -> Path:

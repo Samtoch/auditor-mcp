@@ -1,0 +1,19 @@
+$kind: http-request
+name: Block a critical Confluence space delete
+description: Use a critical space in the caller's organization and a token with the gateway permission.
+url: "{{base_url}}/api/v1/atlassian/integrations/{{integration_id}}/spaces/{{space_id}}/delete-requests"
+method: POST
+headers:
+  Authorization: "Bearer {{gateway_token}}"
+order: 1000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("The critical delete was blocked with an audit reference", () => {
+        pm.response.to.have.status(403);
+        const result = pm.response.json();
+        pm.expect(result.request_id).to.match(/^[0-9a-f-]{36}$/);
+        pm.expect(result.decision.effect).to.eql("BLOCK");
+        pm.expect(result.decision.reason_codes).to.include("CRITICAL_RESOURCE_DELETE");
+      });

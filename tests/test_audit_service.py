@@ -1,7 +1,7 @@
 import pytest
 
-from auditor_mcp.models import EntryType
-from auditor_mcp.services import AuditService
+from app.models import EntryType
+from app.services import AuditService
 
 
 def test_verbatim_query_records_exact_word_count(service: AuditService) -> None:

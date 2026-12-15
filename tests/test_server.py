@@ -3,8 +3,8 @@
 import pytest
 from mcp import Client
 
-from auditor_mcp.config import Settings
-from auditor_mcp.server import create_server
+from app.config import Settings
+from app.mcp.server import create_server
 
 pytestmark = pytest.mark.anyio
 

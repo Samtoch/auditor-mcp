@@ -1,4 +1,4 @@
-from auditor_mcp.services import limit_words
+from app.services import limit_words
 
 
 def test_short_text_is_kept() -> None:
